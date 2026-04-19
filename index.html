@@ -101,7 +101,7 @@
                 <h1 class="text-2xl font-black tracking-tighter flex gap-0.5">
                     <span class="logo-q">Q</span><span class="logo-r">R</span><span class="logo-g">G</span><span class="logo-b">B</span>
                 </h1>
-                <span class="text-[8px] text-zinc-500 font-mono tracking-widest uppercase">SCI Engine v2.0</span>
+                <span class="text-[8px] text-zinc-500 font-mono tracking-widest uppercase">SCI Engine v2.1 (Adaptive)</span>
             </div>
         </div>
         <div class="flex items-center gap-2">
@@ -193,36 +193,54 @@
         let results = {r:null, g:null, b:null};
         let analysisReady = false;
 
-        // === CORE ALGORITHMS ===
-
-        // Bradley Adaptive Thresholding (Принимает объект ImageData)
+        // === 1. BRADLEY ADAPTIVE THRESHOLDING ===
+        // Принимает объект ImageData {data, width, height}
         function applyBradley(imgData) {
             const w = imgData.width, h = imgData.height;
-            const input = imgData.data; // Работаем с Grayscale данными, где R=G=B
+            const input = imgData.data;
             const output = new Uint8ClampedArray(w * h * 4);
             const intImg = new Int32Array(w * h);
-            const s = Math.floor(w / 8), t = 15; 
+            
+            // Параметры алгоритма
+            const s = Math.floor(w / 8); // Размер окна ~1/8 ширины
+            const t = 15;                // Порог чувствительности (%)
 
-            // Интегральное изображение
+            // 1. Вычисляем интегральное изображение (Integral Image)
             for (let y = 0; y < h; y++) {
                 let sum = 0;
                 for (let x = 0; x < w; x++) {
-                    sum += input[(y * w + x) * 4]; // Берем канал R (так как он равен G и B)
+                    // Берем значение яркости из красного канала (так как у нас Grayscale R=G=B)
+                    sum += input[(y * w + x) * 4]; 
                     intImg[y * w + x] = (y > 0 ? intImg[(y - 1) * w + x] : 0) + sum;
                 }
             }
 
-            // Порог
+            // 2. Применяем адаптивный порог
             for (let y = 0; y < h; y++) {
                 for (let x = 0; x < w; x++) {
-                    const x1 = Math.max(x - s, 0), x2 = Math.min(x + s, w - 1);
-                    const y1 = Math.max(y - s, 0), y2 = Math.min(y + s, h - 1);
+                    // Определяем границы окна (x1, x2, y1, y2)
+                    const x1 = Math.max(0, x - s);
+                    const x2 = Math.min(w - 1, x + s);
+                    const y1 = Math.max(0, y - s);
+                    const y2 = Math.min(h - 1, y + s);
+
                     const count = (x2 - x1) * (y2 - y1);
-                    const sum = intImg[y2 * w + x2] - intImg[y1 * w + x2] - intImg[y2 * w + x1] + intImg[y1 * w + x1];
-                    const val = input[(y * w + x) * 4];
+                    
+                    // Сумма пикселей в окне через интегральное изображение
+                    const sum = intImg[y2 * w + x2] - 
+                                intImg[y1 * w + x2] - 
+                                intImg[y2 * w + x1] + 
+                                intImg[y1 * w + x1];
+
+                    const val = input[(y * w + x) * 4]; // Текущий пиксель
+
+                    // Формула Брэдли: если пиксель темнее среднего окна на T%
                     const res = (val * count < sum * (100 - t) / 100) ? 0 : 255;
+
+                    // Запись результата (Ч/Б)
                     const idx = (y * w + x) * 4;
-                    output[idx] = output[idx+1] = output[idx+2] = res; output[idx+3] = 255;
+                    output[idx] = output[idx+1] = output[idx+2] = res;
+                    output[idx+3] = 255;
                 }
             }
             return output;
@@ -271,7 +289,7 @@
             els.mini.getContext('2d').drawImage(els.main, 0, 0, 32, 32);
         }
 
-        // === THREE-STREAM SCI PROCESSING ===
+        // === 2. THREE-STREAM SCI PROCESSING ===
         
         function updateLiveStatus() {
             els.resultIndicators.style.opacity = 1;
@@ -290,38 +308,238 @@
         }
 
         function processImageData(img, w, h, isFileScan) {
-            const src = img.data; // Исходные данные
+            const src = img.data; 
 
             // 1. Создаем три независимых контейнера для обработки
             const dataR = new Uint8ClampedArray(w * h * 4);
             const dataG = new Uint8ClampedArray(w * h * 4);
             const dataB = new Uint8ClampedArray(w * h * 4);
 
-            // 2. Заполняем массивы по формулам (Линейная обработка, без Gamma)
+            // 2. Изолированная обработка каналов (Linear SCI)
             for (let i = 0; i < src.length; i += 4) {
-                const r_in = src[i], g_in = src[i+1], b_in = src[i+2];
+                const r_in = src[i];
+                const g_in = src[i+1];
+                const b_in = src[i+2];
 
-                // --- RED CHANNEL PROCESSING ---
-                // res = (R_in - (G_in * 0.10 + B_in * 0.20)) * 0.5 + 56
+                // --- RED CHANNEL ---
+                // res = (R - (G * 0.10 + B * 0.20)) * 0.5 + 56
                 let valR = (r_in - (g_in * 0.10 + b_in * 0.20)) * 0.5 + 56;
-                // Clamping 0-255
-                valR = Math.max(0, Math.min(255, valR));
-                // Записываем как Grayscale (R=G=B)
+                valR = Math.max(0, Math.min(255, valR)); // Clamp
                 dataR[i] = valR; dataR[i+1] = valR; dataR[i+2] = valR; dataR[i+3] = 255;
 
-                // --- GREEN CHANNEL PROCESSING ---
-                // res = (G_in - (R_in * 0.18 + B_in * 0.33)) * 1.1 + 28
+                // --- GREEN CHANNEL ---
+                // res = (G - (R * 0.18 + B * 0.33)) * 1.1 + 28
                 let valG = (g_in - (r_in * 0.18 + b_in * 0.33)) * 1.1 + 28;
                 valG = Math.max(0, Math.min(255, valG));
                 dataG[i] = valG; dataG[i+1] = valG; dataG[i+2] = valG; dataG[i+3] = 255;
 
-                // --- BLUE CHANNEL PROCESSING ---
-                // res = (B_in - (R_in * 0.05 + G_in * 0.13)) * 1.7 + 14
+                // --- BLUE CHANNEL ---
+                // res = (B - (R * 0.05 + G * 0.13)) * 1.7 + 14
                 let valB = (b_in - (r_in * 0.05 + g_in * 0.13)) * 1.7 + 14;
                 valB = Math.max(0, Math.min(255, valB));
                 dataB[i] = valB; dataB[i+1] = valB; dataB[i+2] = valB; dataB[i+3] = 255;
             }
 
-            // 3. Обертки для передачи в Брэдли
+            // 3. Подготовка объектов для Брэдли
             const imgR = {data: dataR, width: w, height: h};
-            const imgG = {data: dataG, width: w, height:
+            const imgG = {data: dataG, width: w, height: h};
+            const imgB = {data: dataB, width: w, height: h};
+
+            let foundAny = false;
+
+            // 4. Сканирование потоков
+            // RED
+            if (!results.r) {
+                const binaryR = applyBradley(imgR);
+                const code = jsQR(binaryR, w, h, { inversionAttempts: "attemptBoth" });
+                if (code) { results.r = code.data; foundAny = true; updateLiveStatus(); }
+            }
+
+            // GREEN
+            if (!results.g) {
+                const binaryG = applyBradley(imgG);
+                const code = jsQR(binaryG, w, h, { inversionAttempts: "attemptBoth" });
+                if (code) { results.g = code.data; foundAny = true; updateLiveStatus(); }
+            }
+
+            // BLUE
+            if (!results.b) {
+                const binaryB = applyBradley(imgB);
+                const code = jsQR(binaryB, w, h, { inversionAttempts: "attemptBoth" });
+                if (code) { results.b = code.data; foundAny = true; updateLiveStatus(); }
+            }
+            
+            if(foundAny) {
+                els.viewfinder.classList.add('targeting'); 
+                // Финишируем только когда все три считаны
+                if(results.r && results.g && results.b) {
+                    analysisReady = true;
+                    if(!isFileScan) triggerCaptureSequence();
+                }
+            }
+            return foundAny;
+        }
+
+        // === CAMERA & UI FLOW (unchanged) ===
+        
+        function triggerCaptureSequence() {
+            stopCamera();
+            els.freeze.width = 480; els.freeze.height = 480;
+            const fctx = els.freeze.getContext('2d');
+            const vw = els.video.videoWidth, vh = els.video.videoHeight;
+            const s = Math.min(vw, vh);
+            fctx.drawImage(els.video, (vw-s)/2, (vh-s)/2, s, s, 0, 0, 480, 480);
+            els.video.classList.add('hidden'); 
+            els.freeze.classList.remove('hidden');
+            startVisualizationSequence();
+        }
+
+        function startVisualizationSequence() {
+            els.centralContainer.classList.add('scan-active');
+            playSuccessSound();
+            setTimeout(() => {
+                els.flash.classList.add('flash-anim');
+                setTimeout(() => {
+                    els.flash.classList.remove('flash-anim');
+                    els.centralContainer.classList.remove('scan-active');
+                    els.viewfinder.classList.remove('targeting');
+                    updateResultUI();
+                }, 400);
+            }, 2600);
+        }
+
+        function playSuccessSound() {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const now = ctx.currentTime;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(200, now);
+                osc.frequency.exponentialRampToValueAtTime(1200, now + 2.5);
+                gain.gain.setValueAtTime(0, now);
+                gain.gain.linearRampToValueAtTime(0.05, now + 0.5);
+                gain.gain.setValueAtTime(0.05, now + 2.0);
+                gain.gain.linearRampToValueAtTime(0, now + 2.5);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now);
+                osc.stop(now + 2.6);
+            } catch(e) {}
+        }
+
+        function updateResultUI() {
+            els.resultIndicators.style.opacity = 1;
+            ['r', 'g', 'b'].forEach(ch => {
+                const el = els['res' + ch.toUpperCase()];
+                const indicator = el.querySelector('.indicator');
+                const text = el.querySelector('span');
+                if(results[ch]) {
+                    text.textContent = results[ch];
+                    indicator.className = 'indicator active-'+ch;
+                    el.style.opacity = 1;
+                    els[ch].value = results[ch];
+                } else {
+                    el.style.opacity = 0.4;
+                    text.textContent = "[!] Error";
+                }
+            });
+            generateQR();
+            document.body.classList.remove('mode-camera');
+        }
+
+        async function startCamera() {
+            globalReset();
+            document.body.classList.add('mode-camera');
+            els.viewfinder.classList.remove('hidden');
+            els.resultIndicators.style.opacity = 0.7;
+            try {
+                const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: {ideal: 1280} } });
+                els.video.srcObject = s; 
+                els.video.play();
+                els.video.classList.remove('hidden');
+                els.main.style.opacity = 0;
+                els.freeze.classList.add('hidden');
+                scanning = true; 
+                requestAnimationFrame(scanFrame);
+            } catch(e) { alert("Camera Error: " + e); }
+        }
+
+        function stopCamera() {
+            scanning = false;
+            if (els.video.srcObject) els.video.srcObject.getTracks().forEach(t => t.stop());
+        }
+
+        function scanFrame() {
+            if (!scanning) return;
+            if (els.video.readyState === els.video.HAVE_ENOUGH_DATA) {
+                const cv = document.createElement('canvas');
+                cv.width = 480; cv.height = 480;
+                const s = Math.min(els.video.videoWidth, els.video.videoHeight);
+                cv.getContext('2d').drawImage(els.video, (els.video.videoWidth-s)/2, (els.video.videoHeight-s)/2, s, s, 0, 0, 480, 480);
+                
+                if(!analysisReady) {
+                   processImageData(cv.getContext('2d').getImageData(0,0,480,480), 480, 480, false);
+                }
+            }
+            requestAnimationFrame(scanFrame);
+        }
+
+        function handleFile(e) {
+            const file = e.target.files[0]; if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = new Image();
+                img.onload = () => {
+                    prepareScannerUI();
+                    const s = 1024, cv = document.createElement('canvas');
+                    cv.width = s; cv.height = s;
+                    const ctx = cv.getContext('2d');
+                    const min = Math.min(img.width, img.height);
+                    ctx.drawImage(img, (img.width-min)/2, (img.height-min)/2, min, min, 0, 0, s, s);
+                    els.freeze.width = 480; els.freeze.height = 480;
+                    els.freeze.getContext('2d').drawImage(cv, 0, 0, 480, 480);
+                    els.freeze.classList.remove('hidden'); 
+                    els.video.classList.add('hidden');
+                    els.main.style.opacity = 0;
+                    
+                    processImageData(ctx.getImageData(0,0,s,s), s, s, true);
+                    startVisualizationSequence();
+                };
+                img.src = ev.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // === HELPERS ===
+        function prepareScannerUI() {
+            results = {r:null, g:null, b:null}; analysisReady = false;
+            els.main.style.opacity = 0;
+            els.resultIndicators.style.opacity = 0;
+            els.centralContainer.classList.remove('scan-active');
+        }
+
+        function globalReset() {
+            stopCamera(); 
+            els.r.value = ""; els.g.value = ""; els.b.value = "";
+            results = {r:null, g:null, b:null}; analysisReady = false;
+            generateQR(); 
+            els.resultIndicators.style.opacity = 0;
+            els.centralContainer.classList.remove('scan-active');
+            els.main.classList.remove('hidden'); 
+            els.freeze.classList.add('hidden');
+            els.video.classList.add('hidden');
+            els.viewfinder.classList.add('hidden');
+            document.body.classList.remove('mode-camera');
+        }
+
+        function saveQR() { const a = document.createElement('a'); a.download = 'SCI_QR_Result.png'; a.href = els.main.toDataURL(); a.click(); }
+
+        // Init
+        [els.r, els.g, els.b].forEach(el => el.addEventListener('input', generateQR));
+        document.getElementById('menu-btn').onclick = (e) => { e.stopPropagation(); els.dropdown.classList.toggle('show'); };
+        document.onclick = () => els.dropdown.classList.remove('show');
+        generateQR();
+    </script>
+</body>
+</html>

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>RGB-11: SCI Multi-Layer QR Encoder</title>
+    
+    <!-- PWA & Styling -->
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#050505">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800;900&display=swap" rel="stylesheet">
+    
+    <!-- QR Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+
+    <style>
+        :root {
+            --r-color: #FF004D;
+            --g-color: #00FF41;
+            --b-color: #0088FF;
+            --bg-color: #050505;
+        }
+        
+        body { 
+            background: var(--bg-color); 
+            color: #fff; 
+            font-family: 'Inter', system-ui, sans-serif; 
+            overflow-x: hidden;
+        }
+        
+        textarea {
+            background: rgba(20, 20, 20, 0.8);
+            border: 1px solid rgba(255,255,255,0.1);
+            color: #fff;
+            font-family: 'Inter', sans-serif;
+            resize: none;
+            backdrop-filter: blur(10px);
+        }
+        textarea:focus { 
+            outline: none; 
+            border-color: rgba(255,255,255,0.4);
+            background: rgba(30, 30, 30, 0.9);
+        }
+        
+        .logo-q { color: #fff; text-shadow: 0 0 15px rgba(255,255,255,0.8); }
+        .logo-r { color: var(--r-color); text-shadow: 0 0 15px var(--r-color); }
+        .logo-g { color: var(--g-color); text-shadow: 0 0 15px var(--g-color); }
+        .logo-b { color: var(--b-color); text-shadow: 0 0 15px var(--b-color); }
+
+        .scan-line { 
+            position: absolute; left: 0; right: 0; height: 2px; 
+            background: linear-gradient(90deg, transparent, var(--g-color), transparent); 
+            box-shadow: 0 0 15px var(--g-color); 
+            top: 0; z-index: 20;
+            opacity: 0; display: none;
+        }
+        .scan-active .scan-line {
+            display: block; opacity: 1;
+            animation: scanMove 2s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+        }
+        @keyframes scanMove { 0% { top: 0%; } 100% { top: 100%; opacity: 0; } }
+        
+        @keyframes flash { 0% { opacity: 0; } 20% { opacity: 0.9; } 100% { opacity: 0; } }
+        .flash-anim { animation: flash 0.4s ease-out; }
+
+        .indicator { width: 10px; height: 10px; border-radius: 50%; background: #222; transition: all 0.3s; }
+        .active-r { background: var(--r-color); box-shadow: 0 0 12px var(--r-color); }
+        .active-g { background: var(--g-color); box-shadow: 0 0 12px var(--g-color); }
+        .active-b { background: var(--b-color); box-shadow: 0 0 12px var(--b-color); }
+        
+        .dropdown-menu { transform: translateY(-10px); opacity: 0; visibility: hidden; transition: all 0.2s ease; }
+        .dropdown-menu.show { transform: translateY(0); opacity: 1; visibility: visible; }
+        
+        .modal-overlay { opacity: 0; visibility: hidden; transition: all 0.3s ease; background: rgba(0,0,0,0.85); backdrop-filter: blur(20px); }
+        .modal-overlay.show { opacity: 1; visibility: visible; }
+        .modal-content { transform: scale(0.95); transition: transform 0.3s ease; }
+        .modal-overlay.show .modal-content { transform: scale(1); }
+
+        .viewfinder-corners { position: absolute; inset: 0; pointer-events: none; z-index: 15; }
+        .corner { position: absolute; width: 20px; height: 20px; border-color: rgba(255,255,255,0.5); transition: all 0.3s; }
+        .tl { top: 0; left: 0; border-top: 3px solid; border-left: 3px solid; border-radius: 8px 0 0 0; }
+        .tr { top: 0; right: 0; border-top: 3px solid; border-right: 3px solid; border-radius: 0 8px 0 0; }
+        .bl { bottom: 0; left: 0; border-bottom: 3px solid; border-left: 3px solid; border-radius: 0 0 0 8px; }
+        .br { bottom: 0; right: 0; border-bottom: 3px solid; border-right: 3px solid; border-radius: 0 0 8px 0; }
+        .targeting .corner { border-color: var(--g-color); box-shadow: 0 0 10px var(--g-color); }
+        
+        .mode-camera .input-section { transform: translateY(100%); opacity: 0; pointer-events: none; }
+        .mode-camera .central-block { height: 70vh; }
+        .input-section { transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+        .central-block { transition: height 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+    </style>
+</head>
+<body class="flex flex-col min-h-screen p-4 pb-6">
+    <header class="flex items-center justify-between mb-4 relative z-50">
+        <div class="flex items-center gap-3">
+            <canvas id="mini-qr" width="32" height="32" class="rounded-lg bg-zinc-900/50 border border-white/10"></canvas>
+            <div class="flex flex-col">
+                <h1 class="text-2xl font-black tracking-tighter flex gap-0.5">
+                    <span class="logo-q">Q</span><span class="logo-r">R</span><span class="logo-g">G</span><span class="logo-b">B</span>
+                </h1>
+                <span class="text-[8px] text-zinc-500 font-mono tracking-widest uppercase">SCI Engine v2.0</span>
+            </div>
+        </div>
+        <div class="flex items-center gap-2">
+            <button id="menu-btn" class="w-10 h-10 flex items-center justify-center text-white text-xl active:scale-90 transition-transform">☰</button>
+        </div>
+        <div id="dropdown" class="dropdown-menu absolute top-full right-0 mt-2 w-56 bg-zinc-900/95 backdrop-blur-xl rounded-2xl border border-white/10 shadow-2xl z-50 overflow-hidden">
+            <div class="flex border-b border-white/10 p-1 bg-zinc-800/50">
+                <button onclick="setLanguage('uk')" class="flex-1 py-2 text-[10px] font-bold text-zinc-400 hover:text-white transition-colors border-r border-white/5">🇺🇦 UK</button>
+                <button onclick="setLanguage('en')" class="flex-1 py-2 text-[10px] font-bold text-zinc-400 hover:text-white transition-colors">🇬🇧 EN</button>
+            </div>
+            <div class="py-0">
+                <a href="#" onclick="openModal('usage')" class="block px-4 py-3.5 text-xs text-zinc-300 hover:bg-zinc-800 border-b border-white/5">Як користуватися</a>
+                <a href="#" onclick="openModal('tech')" class="block px-4 py-3.5 text-xs text-zinc-300 hover:bg-zinc-800 border-b border-white/5">Технологія SCI</a>
+                <button onclick="globalReset()" class="w-full text-left px-4 py-3.5 text-xs text-red-400 hover:bg-zinc-800 font-bold uppercase tracking-wide">Reset</button>
+            </div>
+        </div>
+    </header>
+
+    <div class="input-section space-y-2 mb-4 px-1">
+        <div class="relative">
+            <div class="absolute left-0 top-0 bottom-0 w-1 bg-red-600 rounded-full"></div>
+            <textarea id="r-text" class="w-full p-3 pl-4 rounded-xl outline-none h-12 text-sm font-medium" placeholder="RED CHANNEL"></textarea>
+        </div>
+        <div class="relative">
+            <div class="absolute left-0 top-0 bottom-0 w-1 bg-green-600 rounded-full"></div>
+            <textarea id="g-text" class="w-full p-3 pl-4 rounded-xl outline-none h-12 text-sm font-medium" placeholder="GREEN CHANNEL"></textarea>
+        </div>
+        <div class="relative">
+            <div class="absolute left-0 top-0 bottom-0 w-1 bg-blue-600 rounded-full"></div>
+            <textarea id="b-text" class="w-full p-3 pl-4 rounded-xl outline-none h-12 text-sm font-medium" placeholder="BLUE CHANNEL"></textarea>
+        </div>
+    </div>
+
+    <div class="central-block flex-1 flex flex-col items-center justify-center relative">
+        <div id="central-container" class="relative w-full max-w-xs aspect-square bg-zinc-950 rounded-3xl p-4 border border-white/5 shadow-2xl overflow-hidden">
+            <div class="absolute inset-0 opacity-20 pointer-events-none" style="background: radial-gradient(circle at 20% 20%, #FF004D 0%, transparent 40%), radial-gradient(circle at 80% 80%, #0088FF 0%, transparent 40%);"></div>
+            
+            <canvas id="qr-main" width="512" height="512" class="w-full h-full transition-all duration-500 relative z-10"></canvas>
+            <video id="video" class="absolute inset-0 w-full h-full object-cover hidden z-10" playsinline></video>
+            <canvas id="freeze-frame" class="absolute inset-0 w-full h-full object-cover hidden z-12"></canvas>
+            
+            <div class="viewfinder-corners hidden" id="viewfinder-ui">
+                <div class="corner tl"></div><div class="corner tr"></div>
+                <div class="corner bl"></div><div class="corner br"></div>
+            </div>
+            <div class="scan-line"></div>
+            <div id="flash-layer" class="absolute inset-0 bg-white opacity-0 pointer-events-none z-50"></div>
+        </div>
+
+        <div id="result-indicators" class="w-full max-w-xs mt-4 space-y-1.5 opacity-0 transition-opacity duration-500">
+            <div id="res-r" class="p-2.5 bg-zinc-900/60 rounded-xl flex items-center gap-3 border border-white/5 backdrop-blur-sm">
+                <div class="indicator"></div>
+                <span class="text-[10px] text-zinc-500 uppercase tracking-tighter font-mono flex-1 truncate">R: —</span>
+            </div>
+            <div id="res-g" class="p-2.5 bg-zinc-900/60 rounded-xl flex items-center gap-3 border border-white/5 backdrop-blur-sm">
+                <div class="indicator"></div>
+                <span class="text-[10px] text-zinc-500 uppercase tracking-tighter font-mono flex-1 truncate">G: —</span>
+            </div>
+            <div id="res-b" class="p-2.5 bg-zinc-900/60 rounded-xl flex items-center gap-3 border border-blue-500/20 backdrop-blur-sm">
+                <div class="indicator"></div>
+                <span class="text-[10px] text-zinc-400 uppercase tracking-tighter font-mono flex-1 truncate">B: —</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="mt-6 space-y-4">
+        <button id="save-btn" onclick="saveQR()" class="w-full py-4 bg-white text-black font-bold rounded-2xl hidden active:scale-95 text-sm tracking-widest uppercase shadow-lg shadow-white/20">Save Result</button>
+        <div class="grid grid-cols-2 gap-3">
+            <button onclick="startCamera()" class="py-3.5 bg-zinc-900 text-white font-semibold rounded-2xl border border-white/10 active:scale-95 text-xs uppercase tracking-wider">Камера</button>
+            <input type="file" id="file-input" accept="image/*" class="hidden" onchange="handleFile(event)">
+            <button onclick="document.getElementById('file-input').click()" class="py-3.5 bg-zinc-900 text-white font-semibold rounded-2xl border border-white/10 active:scale-95 text-xs uppercase tracking-wider">Галерея</button>
+        </div>
+    </div>
+
+<script>
+        const els = {
+            r: document.getElementById('r-text'), g: document.getElementById('g-text'), b: document.getElementById('b-text'),
+            main: document.getElementById('qr-main'), mini: document.getElementById('mini-qr'),
+            video: document.getElementById('video'), freeze: document.getElementById('freeze-frame'),
+            centralContainer: document.getElementById('central-container'), flash: document.getElementById('flash-layer'),
+            resultIndicators: document.getElementById('result-indicators'),
+            resR: document.getElementById('res-r'), resG: document.getElementById('res-g'), resB: document.getElementById('res-b'),
+            viewfinder: document.getElementById('viewfinder-ui'),
+            dropdown: document.getElementById('dropdown')
+        };
+
+        let currentLang = 'uk';
+        let scanning = false;
+        let results = {r:null, g:null, b:null};
+        let analysisReady = false;
+
+        // === CORE ALGORITHMS ===
+
+        // Bradley Adaptive Thresholding (Принимает объект ImageData)
+        function applyBradley(imgData) {
+            const w = imgData.width, h = imgData.height;
+            const input = imgData.data; // Работаем с Grayscale данными, где R=G=B
+            const output = new Uint8ClampedArray(w * h * 4);
+            const intImg = new Int32Array(w * h);
+            const s = Math.floor(w / 8), t = 15; 
+
+            // Интегральное изображение
+            for (let y = 0; y < h; y++) {
+                let sum = 0;
+                for (let x = 0; x < w; x++) {
+                    sum += input[(y * w + x) * 4]; // Берем канал R (так как он равен G и B)
+                    intImg[y * w + x] = (y > 0 ? intImg[(y - 1) * w + x] : 0) + sum;
+                }
+            }
+
+            // Порог
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const x1 = Math.max(x - s, 0), x2 = Math.min(x + s, w - 1);
+                    const y1 = Math.max(y - s, 0), y2 = Math.min(y + s, h - 1);
+                    const count = (x2 - x1) * (y2 - y1);
+                    const sum = intImg[y2 * w + x2] - intImg[y1 * w + x2] - intImg[y2 * w + x1] + intImg[y1 * w + x1];
+                    const val = input[(y * w + x) * 4];
+                    const res = (val * count < sum * (100 - t) / 100) ? 0 : 255;
+                    const idx = (y * w + x) * 4;
+                    output[idx] = output[idx+1] = output[idx+2] = res; output[idx+3] = 255;
+                }
+            }
+            return output;
+        }
+
+        function generateQR() {
+            const texts = [els.r.value, els.g.value, els.b.value];
+            if (!texts.some(t => t.trim())) {
+                els.main.style.opacity = 0.1;
+                document.getElementById('save-btn').classList.add('hidden');
+                return;
+            }
+            els.main.style.opacity = 1;
+            els.freeze.classList.add('hidden');
+            els.video.classList.add('hidden');
+            document.body.classList.remove('mode-camera');
+            els.viewfinder.classList.add('hidden');
+            
+            let maxVer = 1;
+            texts.forEach(t => {
+                if(!t.trim()) return;
+                const tmp = qrcode(0, 'M'); 
+                tmp.addData(unescape(encodeURIComponent(t))); tmp.make();
+                const v = Math.floor((tmp.getModuleCount() - 17) / 4);
+                if (v > maxVer) maxVer = v;
+            });
+            
+            const ctx = els.main.getContext('2d');
+            ctx.fillStyle = "#000"; ctx.fillRect(0,0,512,512);
+            ctx.globalCompositeOperation = "lighten";
+            
+            texts.forEach((text, i) => {
+                if(!text.trim()) return;
+                const qr = qrcode(maxVer, 'M'); 
+                qr.addData(unescape(encodeURIComponent(text))); qr.make();
+                const mod = 512 / qr.getModuleCount();
+                ctx.fillStyle = i === 0 ? "#FF0000" : (i === 1 ? "#00FF00" : "#0000FF");
+                for (let r = 0; r < qr.getModuleCount(); r++) {
+                    for (let c = 0; c < qr.getModuleCount(); c++) {
+                        if (qr.isDark(r, c)) ctx.fillRect(c * mod, r * mod, mod, mod);
+                    }
+                }
+            });
+            ctx.globalCompositeOperation = "source-over";
+            document.getElementById('save-btn').classList.remove('hidden');
+            els.mini.getContext('2d').drawImage(els.main, 0, 0, 32, 32);
+        }
+
+        // === THREE-STREAM SCI PROCESSING ===
+        
+        function updateLiveStatus() {
+            els.resultIndicators.style.opacity = 1;
+            ['r', 'g', 'b'].forEach(ch => {
+                const el = els['res' + ch.toUpperCase()];
+                const indicator = el.querySelector('.indicator');
+                const text = el.querySelector('span');
+                
+                if(results[ch]) {
+                    text.textContent = results[ch];
+                    indicator.className = 'indicator active-'+ch;
+                    el.style.opacity = 1;
+                    els[ch].value = results[ch];
+                }
+            });
+        }
+
+        function processImageData(img, w, h, isFileScan) {
+            const src = img.data; // Исходные данные
+
+            // 1. Создаем три независимых контейнера для обработки
+            const dataR = new Uint8ClampedArray(w * h * 4);
+            const dataG = new Uint8ClampedArray(w * h * 4);
+            const dataB = new Uint8ClampedArray(w * h * 4);
+
+            // 2. Заполняем массивы по формулам (Линейная обработка, без Gamma)
+            for (let i = 0; i < src.length; i += 4) {
+                const r_in = src[i], g_in = src[i+1], b_in = src[i+2];
+
+                // --- RED CHANNEL PROCESSING ---
+                // res = (R_in - (G_in * 0.10 + B_in * 0.20)) * 0.5 + 56
+                let valR = (r_in - (g_in * 0.10 + b_in * 0.20)) * 0.5 + 56;
+                // Clamping 0-255
+                valR = Math.max(0, Math.min(255, valR));
+                // Записываем как Grayscale (R=G=B)
+                dataR[i] = valR; dataR[i+1] = valR; dataR[i+2] = valR; dataR[i+3] = 255;
+
+                // --- GREEN CHANNEL PROCESSING ---
+                // res = (G_in - (R_in * 0.18 + B_in * 0.33)) * 1.1 + 28
+                let valG = (g_in - (r_in * 0.18 + b_in * 0.33)) * 1.1 + 28;
+                valG = Math.max(0, Math.min(255, valG));
+                dataG[i] = valG; dataG[i+1] = valG; dataG[i+2] = valG; dataG[i+3] = 255;
+
+                // --- BLUE CHANNEL PROCESSING ---
+                // res = (B_in - (R_in * 0.05 + G_in * 0.13)) * 1.7 + 14
+                let valB = (b_in - (r_in * 0.05 + g_in * 0.13)) * 1.7 + 14;
+                valB = Math.max(0, Math.min(255, valB));
+                dataB[i] = valB; dataB[i+1] = valB; dataB[i+2] = valB; dataB[i+3] = 255;
+            }
+
+            // 3. Обертки для передачи в Брэдли
+            const imgR = {data: dataR, width: w, height: h};
+            const imgG = {data: dataG, width: w, height:
